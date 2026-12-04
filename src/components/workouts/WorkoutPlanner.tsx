@@ -16,6 +16,7 @@ import {
   calculateWorkoutExpenditure,
   formatKcal,
   SPORT_METADATA,
+  STRENGTH_EQUIPMENT_LABELS,
 } from '@/lib/calculations';
 import {
   DAY_LABELS,
@@ -29,6 +30,7 @@ import type {
   DayOfWeek,
   MetricMode,
   SportType,
+  StrengthExerciseEntry,
   WeeklyScheduleItem,
   WorkoutLogItem,
   WorkoutMetrics,
@@ -44,6 +46,7 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { StrengthExercisesBuilder } from '@/components/workouts/StrengthExercisesBuilder';
 
 interface WorkoutPlannerProps {
   selectedDate: string;
@@ -62,6 +65,8 @@ const METRIC_MODE_LABELS: Record<MetricMode, string> = {
   spm_rpe: 'Brazadas/min (SPM) + Esfuerzo (RPE)',
   speed_kmh: 'Velocidad promedio (km/h)',
   pace_km: 'Ritmo (min/km)',
+  elliptical_level: 'Nivel de resistencia (1-20) + Cadencia (RPM)',
+  strength_sets: 'Ejercicios al detalle (Barra / Mancuernas / Polea + Kg)',
   rpe: 'Percepción de Esfuerzo (RPE 1-10)',
   met: 'MET Manual (Compendio)',
 };
@@ -98,6 +103,11 @@ export function WorkoutPlanner({
   const [paceMin, setPaceMin] = useState('5');
   const [paceSec, setPaceSec] = useState('15');
   const [customMet, setCustomMet] = useState('7.5');
+  const [resistanceLevel, setResistanceLevel] = useState('10');
+  const [cadenceRpm, setCadenceRpm] = useState('65');
+  const [strengthExercises, setStrengthExercises] = useState<
+    StrengthExerciseEntry[]
+  >([]);
 
   const handleSportChange = (nextSport: SportType) => {
     setSportType(nextSport);
@@ -114,8 +124,23 @@ export function WorkoutPlanner({
       speedKmh: Number(speedKmh) || 10,
       paceMinPerKm: (Number(paceMin) || 5) + (Number(paceSec) || 0) / 60,
       customMet: Number(customMet) || 6,
+      resistanceLevel: Number(resistanceLevel) || 8,
+      cadenceRpm: Number(cadenceRpm) || 60,
+      strengthExercises,
     };
-  }, [watts, splitText, spm, rpe, speedKmh, paceMin, paceSec, customMet]);
+  }, [
+    watts,
+    splitText,
+    spm,
+    rpe,
+    speedKmh,
+    paceMin,
+    paceSec,
+    customMet,
+    resistanceLevel,
+    cadenceRpm,
+    strengthExercises,
+  ]);
 
   const liveCalculation = useMemo(
     () =>
@@ -176,6 +201,7 @@ export function WorkoutPlanner({
     }
 
     setTitle('');
+    setStrengthExercises([]);
   };
 
   const handleLogFromSchedule = (sched: WeeklyScheduleItem) => {
@@ -449,6 +475,43 @@ export function WorkoutPlanner({
                 </div>
               )}
 
+              {metricMode === 'elliptical_level' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="ellipLevel">Resistencia (Nivel 1–20)</Label>
+                    <Input
+                      id="ellipLevel"
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={resistanceLevel}
+                      onChange={(e) => setResistanceLevel(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="ellipRpm">Cadencia (RPM / zancadas)</Label>
+                    <Input
+                      id="ellipRpm"
+                      type="number"
+                      min={25}
+                      max={110}
+                      value={cadenceRpm}
+                      onChange={(e) => setCadenceRpm(e.target.value)}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {metricMode === 'strength_sets' && (
+                <StrengthExercisesBuilder
+                  exercises={strengthExercises}
+                  bodyWeightKg={weightKg}
+                  rpe={rpe}
+                  onRpeChange={setRpe}
+                  onChange={setStrengthExercises}
+                />
+              )}
+
               {metricMode === 'rpe' && (
                 <div className="space-y-1">
                   <Label htmlFor="rpeGen">
@@ -590,7 +653,34 @@ export function WorkoutPlanner({
                               </span>
                             </>
                           ) : null}
+                          {w.metricMode === 'elliptical_level' &&
+                          w.metrics.resistanceLevel ? (
+                            <>
+                              <span>·</span>
+                              <span>
+                                Nivel {w.metrics.resistanceLevel}/20 ·{' '}
+                                {w.metrics.cadenceRpm ?? 60} RPM
+                              </span>
+                            </>
+                          ) : null}
                         </div>
+                        {w.metrics.strengthExercises &&
+                          w.metrics.strengthExercises.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {w.metrics.strengthExercises.map((ex) => (
+                                <span
+                                  key={ex.id}
+                                  className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                                >
+                                  {ex.name} ({STRENGTH_EQUIPMENT_LABELS[ex.equipment]}):{' '}
+                                  <strong>
+                                    {ex.sets}×{ex.reps}
+                                    {ex.weightKg > 0 ? ` · ${ex.weightKg}kg` : ''}
+                                  </strong>
+                                </span>
+                              ))}
+                            </div>
+                          )}
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-orange-600 whitespace-nowrap">

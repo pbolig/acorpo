@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   calculateBMI,
+  calculateBodyCompositionBreakdown,
   calculateCaloricWeightImpact,
   calculateTDEE,
   calculateTEF,
   calculateTMB,
+  calculateWeightReminderStatus,
   calculateWorkoutExpenditure,
+  estimateAutomaticBodyComposition,
   rowingWattsToKcalPerHour,
   split500mToWatts,
   wattsToSplit500m,
 } from './calculations';
-import type { UserProfile } from '@/types/metabolic';
+import { calculateComposedFood, FOOD_CATALOG } from './food-catalog';
+import type { BodyCompositionLog, UserProfile } from '@/types/metabolic';
 
 const baseProfile: UserProfile = {
   id: 'test-user',
@@ -23,6 +27,7 @@ const baseProfile: UserProfile = {
   activityLevel: 'lightly_active',
   goal: 'deficit',
   goalDeltaKcal: -400,
+  weightReminderDays: 7,
 };
 
 describe('Motor de cálculos metabólicos y deportivos', () => {
@@ -121,5 +126,163 @@ describe('Motor de cálculos metabólicos y deportivos', () => {
 
     const maint = calculateCaloricWeightImpact(20);
     expect(maint.status).toBe('maintenance');
+  });
+
+  it('desglosa un estudio de composición corporal de 5 componentes en kg e IMO', () => {
+    const breakdown = calculateBodyCompositionBreakdown({
+      weightKg: 80,
+      fatMassPct: 18,
+      muscleMassPct: 48,
+      boneMassPct: 12,
+      residualMassPct: 16.5,
+      skinMassPct: 5.5,
+    });
+
+    expect(breakdown.fatKg).toBe(14.4);
+    expect(breakdown.muscleKg).toBe(38.4);
+    expect(breakdown.boneKg).toBe(9.6);
+    expect(breakdown.residualKg).toBe(13.2);
+    expect(breakdown.skinKg).toBe(4.4);
+    expect(breakdown.totalAccountedPct).toBe(100);
+    // IMO = 38.4 / 9.6 = 4.0
+    expect(breakdown.muscleToBoneRatio).toBe(4);
+  });
+
+  it('dispara el recordatorio de peso cuando supera los días configurados', () => {
+    const logs: BodyCompositionLog[] = [
+      {
+        id: 'bc-1',
+        measuredAt: '2026-11-25',
+        studyType: 'antropometria',
+        weightKg: 78.5,
+        fatMassPct: 16.5,
+        muscleMassPct: 48.2,
+        boneMassPct: 12.1,
+        residualMassPct: 17.6,
+        skinMassPct: 5.6,
+      },
+    ];
+
+    const due = calculateWeightReminderStatus({
+      logs,
+      reminderIntervalDays: 7,
+      referenceDate: '2026-12-04',
+    });
+    expect(due.daysSinceLastWeighIn).toBe(9);
+    expect(due.isDue).toBe(true);
+    expect(due.severity).toBe('due');
+
+    const ok = calculateWeightReminderStatus({
+      logs,
+      reminderIntervalDays: 14,
+      referenceDate: '2026-12-04',
+    });
+    expect(ok.isDue).toBe(false);
+    expect(ok.severity).toBe('ok');
+  });
+
+  it('estima automáticamente el estudio de 5 componentes y proyecta pérdida de grasa con alta proteína', () => {
+    const study = estimateAutomaticBodyComposition({
+      profile: baseProfile,
+      weeklyIntakeKcal: 15400, // 2200/día
+      weeklyTdeeKcal: 18900, // 2700/día -> -3500 kcal/sem
+      avgDailyProteinG: 145, // ~1.86 g/kg óptima
+      weeklyExerciseKcal: 3200,
+      resistanceSessionsPerWeek: 4,
+    });
+
+    const totalPct =
+      study.current.fatPct +
+      study.current.musclePct +
+      study.current.bonePct +
+      study.current.residualPct +
+      study.current.skinPct;
+    expect(totalPct).toBeCloseTo(100, 1);
+    expect(study.proteinStatus).toBe('optima');
+    expect(study.fatDelta30dKg).toBeLessThan(-1.2);
+    // Huesos y órganos permanecen fisiológicamente estables
+    expect(study.projected30Days.boneKg).toBe(study.current.boneKg);
+    expect(study.projected30Days.residualKg).toBe(study.current.residualKg);
+  });
+
+  it('calcula café con tamaño de taza y agregados (azúcar + leche) del catálogo', () => {
+    const cafe = FOOD_CATALOG.find((f) => f.id === 'cafe')!;
+    const tazaMediana = cafe.portions.find((p) => p.id === 'taza_mediana')!;
+
+    const result = calculateComposedFood({
+      food: cafe,
+      portion: tazaMediana,
+      quantity: 1,
+      extrasQty: {
+        azucar: 2, // 2 cditas = 40 kcal
+        leche_descremada_chorrito: 1, // 50 ml = 18 kcal
+      },
+    });
+
+    // Café 240ml (5 kcal) + 2 azúcar (40 kcal) + leche descremada (18 kcal) = 63 kcal
+    expect(result.calories).toBe(63);
+    expect(result.grams).toBe(300);
+    expect(result.displayName).toContain('2× azúcar');
+  });
+
+  it('diferencia correctamente Gin Tonic con tónica común vs sin azúcar y cortes de asado', () => {
+    const gin = FOOD_CATALOG.find((f) => f.id === 'gin_tonic')!;
+    const simple = gin.portions.find((p) => p.id === 'simple')!; // 50 ml gin = 111 kcal
+
+    const withSugarTonic = calculateComposedFood({
+      food: gin,
+      portion: simple,
+      quantity: 1,
+      extrasQty: { tonica_con_azucar: 2 }, // 200 ml = +68 kcal
+    });
+    const withZeroTonic = calculateComposedFood({
+      food: gin,
+      portion: simple,
+      quantity: 1,
+      extrasQty: { tonica_sin_azucar: 2 }, // 200 ml = +2 kcal
+    });
+
+    expect(withSugarTonic.calories).toBe(179);
+    expect(withZeroTonic.calories).toBe(113);
+
+    const asado = FOOD_CATALOG.find((f) => f.id === 'asado_tira_vacuno')!;
+    const mediana = asado.portions.find((p) => p.id === 'mediana')!; // 250g
+    const asadoConChimi = calculateComposedFood({
+      food: asado,
+      portion: mediana,
+      quantity: 1,
+      extrasQty: { chimichurri: 1 },
+    });
+    expect(asadoConChimi.calories).toBe(783);
+  });
+
+  it('calcula gasto en máquina elíptica por nivel+RPM y entrenamiento de fuerza con ejercicios y kg', () => {
+    const elliptical = calculateWorkoutExpenditure({
+      sportType: 'elliptical',
+      durationMin: 40,
+      metricMode: 'elliptical_level',
+      metrics: { resistanceLevel: 10, cadenceRpm: 65 },
+      weightKg: 78,
+    });
+    expect(elliptical.caloriesBurned).toBeGreaterThan(300);
+    expect(elliptical.estimatedMet).toBeGreaterThan(6);
+
+    const strength = calculateWorkoutExpenditure({
+      sportType: 'strength',
+      durationMin: 50,
+      metricMode: 'strength_sets',
+      metrics: {
+        rpe: 8,
+        strengthExercises: [
+          { id: '1', name: 'Curl de bíceps con barra', equipment: 'barbell', sets: 4, reps: 10, weightKg: 30 },
+          { id: '2', name: 'Extensión de tríceps en polea alta', equipment: 'cable', sets: 4, reps: 12, weightKg: 35 },
+          { id: '3', name: 'Curl alternado con mancuernas', equipment: 'dumbbell', sets: 3, reps: 12, weightKg: 24 },
+        ],
+      },
+      weightKg: 78,
+    });
+    // Tonelaje = 1200 + 1680 + 864 = 3744 kg
+    expect(strength.caloriesBurned).toBeGreaterThan(280);
+    expect(strength.formulaDescription).toMatch(/3\.?744 kg/);
   });
 });

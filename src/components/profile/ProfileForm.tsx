@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, Flame, Scale, Sparkles, UserCheck } from 'lucide-react';
 import {
   ACTIVITY_LEVEL_LABELS,
@@ -46,6 +46,10 @@ export function ProfileForm({
 }: ProfileFormProps) {
   const [draft, setDraft] = useState<UserProfile>(profile);
   const [savedNotice, setSavedNotice] = useState(false);
+
+  useEffect(() => {
+    setDraft(profile);
+  }, [profile]);
 
   const tmb = useMemo(() => calculateTMB(draft), [draft]);
   const bmi = useMemo(

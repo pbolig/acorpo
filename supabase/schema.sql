@@ -35,6 +35,8 @@ create table if not exists public.profiles (
   goal text not null default 'maintenance'
     check (goal in ('deficit', 'maintenance', 'surplus')),
   goal_delta_kcal integer not null default 0 check (goal_delta_kcal between -1500 and 1500),
+  weight_reminder_days integer not null default 7 check (weight_reminder_days between 1 and 90),
+  onboarding_completed boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -117,12 +119,12 @@ create table if not exists public.weekly_schedules (
   user_id uuid not null references auth.users(id) on delete cascade,
   day_of_week smallint not null check (day_of_week between 1 and 7), -- 1 = Lunes, 7 = Domingo
   sport_type text not null
-    check (sport_type in ('rowing_erg', 'rowing_water', 'cycling', 'running', 'swimming', 'strength', 'hiit', 'walking', 'other')),
+    check (sport_type in ('rowing_erg', 'rowing_water', 'cycling', 'running', 'elliptical', 'swimming', 'strength', 'hiit', 'walking', 'other')),
   title text not null,
   duration_min numeric(6, 2) not null check (duration_min > 0),
   weekly_frequency smallint not null default 1 check (weekly_frequency between 1 and 14),
   metric_mode text not null
-    check (metric_mode in ('watts', 'split_500m', 'spm_rpe', 'speed_kmh', 'pace_km', 'rpe', 'met')),
+    check (metric_mode in ('watts', 'split_500m', 'spm_rpe', 'speed_kmh', 'pace_km', 'elliptical_level', 'strength_sets', 'rpe', 'met')),
   metrics jsonb not null default '{}'::jsonb,
   estimated_kcal numeric(8, 2) not null check (estimated_kcal >= 0),
   is_active boolean not null default true,
@@ -146,12 +148,12 @@ create table if not exists public.workout_logs (
   schedule_id uuid references public.weekly_schedules(id) on delete set null,
   log_date date not null default current_date,
   sport_type text not null
-    check (sport_type in ('rowing_erg', 'rowing_water', 'cycling', 'running', 'swimming', 'strength', 'hiit', 'walking', 'other')),
+    check (sport_type in ('rowing_erg', 'rowing_water', 'cycling', 'running', 'elliptical', 'swimming', 'strength', 'hiit', 'walking', 'other')),
   title text not null,
   duration_min numeric(6, 2) not null check (duration_min > 0),
   weekly_frequency smallint not null default 1 check (weekly_frequency between 1 and 14),
   metric_mode text not null
-    check (metric_mode in ('watts', 'split_500m', 'spm_rpe', 'speed_kmh', 'pace_km', 'rpe', 'met')),
+    check (metric_mode in ('watts', 'split_500m', 'spm_rpe', 'speed_kmh', 'pace_km', 'elliptical_level', 'strength_sets', 'rpe', 'met')),
   metrics jsonb not null default '{}'::jsonb,
   calories_burned numeric(8, 2) not null check (calories_burned >= 0),
   avg_watts numeric(6, 1),
@@ -162,13 +164,39 @@ create table if not exists public.workout_logs (
 create index if not exists idx_workout_logs_user_date on public.workout_logs (user_id, log_date);
 
 -- =============================================================================
--- 6. SEGURIDAD: Row Level Security (RLS)
+-- 6. TABLA: body_composition_logs (Pesajes y Estudios de Composición Corporal)
+-- Antropometría ISAK (5 componentes), Bioimpedancia o DEXA
+-- =============================================================================
+create table if not exists public.body_composition_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  measured_at date not null default current_date,
+  study_type text not null default 'antropometria'
+    check (study_type in ('bascula', 'antropometria', 'bioimpedancia', 'dexa')),
+  weight_kg numeric(5, 2) not null check (weight_kg between 25 and 350),
+  fat_mass_pct numeric(4, 1) check (fat_mass_pct is null or (fat_mass_pct between 1 and 75)),
+  muscle_mass_pct numeric(4, 1) check (muscle_mass_pct is null or (muscle_mass_pct between 10 and 75)),
+  bone_mass_pct numeric(4, 1) check (bone_mass_pct is null or (bone_mass_pct between 3 and 30)),
+  residual_mass_pct numeric(4, 1) check (residual_mass_pct is null or (residual_mass_pct between 5 and 40)),
+  skin_mass_pct numeric(4, 1) check (skin_mass_pct is null or (skin_mass_pct between 1 and 15)),
+  water_pct numeric(4, 1) check (water_pct is null or (water_pct between 20 and 85)),
+  visceral_fat_level numeric(4, 1) check (visceral_fat_level is null or (visceral_fat_level between 1 and 59)),
+  notes text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_body_composition_user_date
+  on public.body_composition_logs (user_id, measured_at desc);
+
+-- =============================================================================
+-- 7. SEGURIDAD: Row Level Security (RLS)
 -- =============================================================================
 alter table public.profiles enable row level security;
 alter table public.favorite_foods enable row level security;
 alter table public.food_logs enable row level security;
 alter table public.weekly_schedules enable row level security;
 alter table public.workout_logs enable row level security;
+alter table public.body_composition_logs enable row level security;
 
 -- Políticas: profiles
 drop policy if exists "profiles_select_own" on public.profiles;
@@ -212,5 +240,12 @@ create policy "weekly_schedules_all_own"
 drop policy if exists "workout_logs_all_own" on public.workout_logs;
 create policy "workout_logs_all_own"
   on public.workout_logs for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- Políticas: body_composition_logs
+drop policy if exists "body_composition_logs_all_own" on public.body_composition_logs;
+create policy "body_composition_logs_all_own"
+  on public.body_composition_logs for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);

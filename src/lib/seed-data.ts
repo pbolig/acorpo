@@ -1,11 +1,12 @@
 import type {
+  BodyCompositionLog,
   FavoriteFood,
   FoodLogItem,
   UserProfile,
   WeeklyScheduleItem,
   WorkoutLogItem,
 } from '@/types/metabolic';
-import { getWeekDates, toISODate } from '@/lib/utils';
+import { getWeekDates, parseISODate, toISODate } from '@/lib/utils';
 
 export function createInitialProfile(): UserProfile {
   return {
@@ -19,7 +20,64 @@ export function createInitialProfile(): UserProfile {
     activityLevel: 'lightly_active',
     goal: 'deficit',
     goalDeltaKcal: -400,
+    weightReminderDays: 7,
+    onboardingCompleted: false,
   };
+}
+
+function shiftDaysISO(referenceDate: string, deltaDays: number): string {
+  const d = parseISODate(referenceDate);
+  d.setDate(d.getDate() + deltaDays);
+  return toISODate(d);
+}
+
+export function createInitialBodyCompositionLogs(
+  referenceDate = toISODate(new Date())
+): BodyCompositionLog[] {
+  return [
+    {
+      id: 'bc-1',
+      measuredAt: shiftDaysISO(referenceDate, -60),
+      studyType: 'antropometria',
+      weightKg: 81.2,
+      fatMassPct: 19.4,
+      muscleMassPct: 45.8,
+      boneMassPct: 11.8,
+      residualMassPct: 17.4,
+      skinMassPct: 5.6,
+      waterPct: 58.2,
+      visceralFatLevel: 7,
+      notes: 'Antropometría ISAK inicial (5 componentes)',
+    },
+    {
+      id: 'bc-2',
+      measuredAt: shiftDaysISO(referenceDate, -30),
+      studyType: 'antropometria',
+      weightKg: 79.6,
+      fatMassPct: 17.8,
+      muscleMassPct: 47.1,
+      boneMassPct: 12.0,
+      residualMassPct: 17.5,
+      skinMassPct: 5.6,
+      waterPct: 59.5,
+      visceralFatLevel: 6,
+      notes: 'Control mensual ISAK — bajó masa adiposa y subió masa muscular',
+    },
+    {
+      id: 'bc-3',
+      measuredAt: shiftDaysISO(referenceDate, -9),
+      studyType: 'antropometria',
+      weightKg: 78.5,
+      fatMassPct: 16.5,
+      muscleMassPct: 48.2,
+      boneMassPct: 12.1,
+      residualMassPct: 17.6,
+      skinMassPct: 5.6,
+      waterPct: 60.4,
+      visceralFatLevel: 5,
+      notes: 'Último estudio ISAK completo en ayunas',
+    },
+  ];
 }
 
 export function createInitialFavoriteFoods(): FavoriteFood[] {

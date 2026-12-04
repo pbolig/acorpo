@@ -25,6 +25,10 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  SmartFoodPicker,
+  type PickedFoodPayload,
+} from '@/components/nutrition/SmartFoodPicker';
 
 export const MEAL_SLOTS: Array<{
   id: MealSlot;
@@ -63,6 +67,7 @@ export function NutritionLogger({
   onQuickAddFavorite,
   onDeleteFavorite,
 }: NutritionLoggerProps) {
+  const [entryMode, setEntryMode] = useState<'catalog' | 'manual'>('catalog');
   const [mealSlot, setMealSlot] = useState<MealSlot>('desayuno');
   const [foodName, setFoodName] = useState('');
   const [quantity, setQuantity] = useState('1');
@@ -139,6 +144,25 @@ export function NutritionLogger({
     setSaveAsFavorite(false);
   };
 
+  const handleAddFromCatalog = (payload: PickedFoodPayload) => {
+    onAddFood(
+      {
+        logDate: selectedDate,
+        mealSlot,
+        foodName: payload.foodName,
+        quantity: payload.quantity,
+        unit: payload.unit,
+        grams: payload.grams,
+        calories: payload.calories,
+        proteinG: payload.proteinG,
+        carbsG: payload.carbsG,
+        fatG: payload.fatG,
+        isFavorite: payload.saveAsFavorite,
+      },
+      payload.saveAsFavorite
+    );
+  };
+
   const totalMacroGrams = totals.proteinG + totals.carbsG + totals.fatG;
   const pctP = totalMacroGrams > 0 ? Math.round((totals.proteinG * 4 / Math.max(1, totals.calories)) * 100) : 0;
   const pctC = totalMacroGrams > 0 ? Math.round((totals.carbsG * 4 / Math.max(1, totals.calories)) * 100) : 0;
@@ -200,8 +224,9 @@ export function NutritionLogger({
               de los 5 momentos obligatorios.
             </CardDescription>
           </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-3.5">
+          <CardContent className="space-y-4">
+            {/* Selector de momento + modo catálogo/manual */}
+            <div className="space-y-3">
               <div className="space-y-1">
                 <Label htmlFor="mealSlot">Momento del día</Label>
                 <select
@@ -218,130 +243,167 @@ export function NutritionLogger({
                 </select>
               </div>
 
-              <div className="space-y-1">
-                <Label htmlFor="foodName">Nombre del alimento</Label>
-                <Input
-                  id="foodName"
-                  placeholder="Ej: Pechuga de pollo a la plancha"
-                  value={foodName}
-                  onChange={(e) => setFoodName(e.target.value)}
-                  required
-                />
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-muted p-1">
+                <button
+                  type="button"
+                  onClick={() => setEntryMode('catalog')}
+                  className={`rounded-md py-1.5 text-xs font-semibold transition ${
+                    entryMode === 'catalog'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground'
+                  }`}
+                >
+                  Catálogo con Referencias
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEntryMode('manual')}
+                  className={`rounded-md py-1.5 text-xs font-semibold transition ${
+                    entryMode === 'manual'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground'
+                  }`}
+                >
+                  Carga Manual (gramos)
+                </button>
               </div>
+            </div>
 
-              <div className="grid grid-cols-3 gap-2">
+            {entryMode === 'catalog' ? (
+              <SmartFoodPicker
+                mealSlot={mealSlot}
+                mealSlotLabel={
+                  MEAL_SLOTS.find((s) => s.id === mealSlot)?.label ?? 'Comida'
+                }
+                onAddPickedFood={handleAddFromCatalog}
+              />
+            ) : (
+              <form onSubmit={handleSubmit} className="space-y-3.5">
                 <div className="space-y-1">
-                  <Label htmlFor="quantity">Cantidad</Label>
+                  <Label htmlFor="foodName">Nombre del alimento</Label>
                   <Input
-                    id="quantity"
-                    type="number"
-                    step="0.25"
-                    min="0.1"
-                    value={quantity}
-                    onChange={(e) => setQuantity(e.target.value)}
+                    id="foodName"
+                    placeholder="Ej: Pechuga de pollo a la plancha"
+                    value={foodName}
+                    onChange={(e) => setFoodName(e.target.value)}
                     required
                   />
                 </div>
-                <div className="space-y-1">
-                  <Label htmlFor="unit">Unidad / Porción</Label>
-                  <Input
-                    id="unit"
-                    placeholder="plato, taza, u."
-                    value={unit}
-                    onChange={(e) => setUnit(e.target.value)}
-                    required
-                  />
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="quantity">Cantidad</Label>
+                    <Input
+                      id="quantity"
+                      type="number"
+                      step="0.25"
+                      min="0.1"
+                      value={quantity}
+                      onChange={(e) => setQuantity(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="unit">Unidad / Porción</Label>
+                    <Input
+                      id="unit"
+                      placeholder="plato, taza, u."
+                      value={unit}
+                      onChange={(e) => setUnit(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="grams">Peso exacto (g)</Label>
+                    <Input
+                      id="grams"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={grams}
+                      onChange={(e) => setGrams(e.target.value)}
+                      required
+                    />
+                  </div>
                 </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="prot">Proteínas (g)</Label>
+                    <Input
+                      id="prot"
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      placeholder="0"
+                      value={proteinG}
+                      onChange={(e) => setProteinG(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="carbs">Carbos (g)</Label>
+                    <Input
+                      id="carbs"
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      placeholder="0"
+                      value={carbsG}
+                      onChange={(e) => setCarbsG(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="fat">Grasas (g)</Label>
+                    <Input
+                      id="fat"
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      placeholder="0"
+                      value={fatG}
+                      onChange={(e) => setFatG(e.target.value)}
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-1">
-                  <Label htmlFor="grams">Peso exacto (g)</Label>
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="calories">Calorías totales (kcal)</Label>
+                    <button
+                      type="button"
+                      onClick={handleAutoCalcKcal}
+                      className="text-[11px] font-medium text-emerald-600 hover:underline"
+                    >
+                      Calcular desde macros (4/4/9)
+                    </button>
+                  </div>
                   <Input
-                    id="grams"
+                    id="calories"
                     type="number"
-                    min="1"
+                    min="0"
                     step="1"
-                    value={grams}
-                    onChange={(e) => setGrams(e.target.value)}
-                    required
+                    placeholder="Ej: 350 (o se calcula desde macros)"
+                    value={calories}
+                    onChange={(e) => setCalories(e.target.value)}
                   />
                 </div>
-              </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div className="space-y-1">
-                  <Label htmlFor="prot">Proteínas (g)</Label>
-                  <Input
-                    id="prot"
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    placeholder="0"
-                    value={proteinG}
-                    onChange={(e) => setProteinG(e.target.value)}
+                <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={saveAsFavorite}
+                    onChange={(e) => setSaveAsFavorite(e.target.checked)}
+                    className="rounded border-input"
                   />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="carbs">Carbos (g)</Label>
-                  <Input
-                    id="carbs"
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    placeholder="0"
-                    value={carbsG}
-                    onChange={(e) => setCarbsG(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="fat">Grasas (g)</Label>
-                  <Input
-                    id="fat"
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    placeholder="0"
-                    value={fatG}
-                    onChange={(e) => setFatG(e.target.value)}
-                  />
-                </div>
-              </div>
+                  <Star className="h-3.5 w-3.5 text-amber-500" />
+                  Guardar en comidas frecuentes / favoritas para carga rápida
+                </label>
 
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="calories">Calorías totales (kcal)</Label>
-                  <button
-                    type="button"
-                    onClick={handleAutoCalcKcal}
-                    className="text-[11px] font-medium text-emerald-600 hover:underline"
-                  >
-                    Calcular desde macros (4/4/9)
-                  </button>
-                </div>
-                <Input
-                  id="calories"
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="Ej: 350 (o se calcula desde macros)"
-                  value={calories}
-                  onChange={(e) => setCalories(e.target.value)}
-                />
-              </div>
-
-              <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer pt-1">
-                <input
-                  type="checkbox"
-                  checked={saveAsFavorite}
-                  onChange={(e) => setSaveAsFavorite(e.target.checked)}
-                  className="rounded border-input"
-                />
-                <Star className="h-3.5 w-3.5 text-amber-500" />
-                Guardar en comidas frecuentes / favoritas para carga rápida
-              </label>
-
-              <Button type="submit" className="w-full">
-                Agregar a {MEAL_SLOTS.find((s) => s.id === mealSlot)?.label}
-              </Button>
-            </form>
+                <Button type="submit" className="w-full">
+                  Agregar a {MEAL_SLOTS.find((s) => s.id === mealSlot)?.label}
+                </Button>
+              </form>
+            )}
 
             {/* Comidas Frecuentes / Favoritas */}
             <div className="mt-6 border-t border-border pt-4">

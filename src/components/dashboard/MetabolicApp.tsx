@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   Activity,
   AlertTriangle,
+  BellRing,
   Calendar,
   CheckCircle2,
   Cloud,
@@ -13,6 +14,8 @@ import {
   LayoutDashboard,
   LogIn,
   LogOut,
+  Scale,
+  Sparkles,
   TrendingDown,
   TrendingUp,
   User,
@@ -23,21 +26,30 @@ import {
   calculateCaloricWeightImpact,
   calculateTDEE,
   calculateTMB,
+  calculateWeightReminderStatus,
+  estimateAutomaticBodyComposition,
   formatKcal,
   formatWeightDeltaGrams,
 } from '@/lib/calculations';
 import {
+  clearRecoverableLocalState,
+  deleteBodyCompositionLogRemote,
   deleteFavoriteFoodRemote,
   deleteFoodLogRemote,
   deleteWeeklyScheduleRemote,
   deleteWorkoutLogRemote,
+  getRecoverableLocalState,
+  insertBodyCompositionLogRemote,
   insertFavoriteFoodRemote,
   insertFoodLogRemote,
+  insertFoodLogsBatchRemote,
   insertWeeklyScheduleRemote,
+  insertWeeklySchedulesBatchRemote,
   insertWorkoutLogRemote,
   loadAppState,
   saveLocalState,
   upsertProfileRemote,
+  type LocalBackupSnapshot,
   type MetabolicAppState,
 } from '@/lib/repository';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
@@ -50,6 +62,7 @@ import {
   toISODate,
 } from '@/lib/utils';
 import type {
+  BodyCompositionLog,
   DailyMetabolicSummary,
   FavoriteFood,
   FoodLogItem,
@@ -61,11 +74,18 @@ import type {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { BodyCompositionTracker } from '@/components/body/BodyCompositionTracker';
+import { BodyCompositionDashboardCard } from '@/components/dashboard/BodyCompositionDashboardCard';
 import { CaloricWeightTable } from '@/components/dashboard/CaloricWeightTable';
 import { EnergyChart } from '@/components/dashboard/EnergyChart';
 import { NutritionLogger } from '@/components/nutrition/NutritionLogger';
+import {
+  OnboardingWizard,
+  type OnboardingCompletionPayload,
+} from '@/components/onboarding/OnboardingWizard';
 import { ProfileForm } from '@/components/profile/ProfileForm';
 import { WorkoutPlanner } from '@/components/workouts/WorkoutPlanner';
 
@@ -82,11 +102,28 @@ export function MetabolicApp() {
   );
   const [state, setState] = useState<MetabolicAppState | null>(null);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [quickWeightInput, setQuickWeightInput] = useState<string>('');
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
+  const [recoverableLocal, setRecoverableLocal] =
+    useState<LocalBackupSnapshot | null>(null);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
     loadAppState().then((loaded) => {
-      if (mounted) setState(loaded);
+      if (mounted) {
+        setState(loaded);
+        setQuickWeightInput(String(loaded.profile.weightKg));
+        if (!loaded.profile.onboardingCompleted) {
+          setShowOnboarding(true);
+        }
+        if (loaded.storageMode === 'supabase') {
+          const localBackup = getRecoverableLocalState();
+          if (localBackup) {
+            setRecoverableLocal(localBackup);
+          }
+        }
+      }
     });
 
     // Registro del Service Worker para capacidades PWA offline
@@ -109,6 +146,7 @@ export function MetabolicApp() {
         favoriteFoods: next.favoriteFoods,
         weeklySchedules: next.weeklySchedules,
         workoutLogs: next.workoutLogs,
+        bodyCompositionLogs: next.bodyCompositionLogs,
       });
     }
   };
@@ -214,14 +252,16 @@ export function MetabolicApp() {
     setState(next);
     persistIfLocal(next);
 
-    void insertFoodLogRemote(newItem).then((remoteId) => {
-      if (remoteId) {
+    void insertFoodLogRemote(newItem).then((res) => {
+      if (res.error) {
+        setSyncWarning(`No se pudo guardar en Supabase: ${res.error}`);
+      } else if (res.id) {
         setState((curr) =>
           curr
             ? {
                 ...curr,
                 foodLogs: curr.foodLogs.map((f) =>
-                  f.id === newItem.id ? { ...f, id: remoteId } : f
+                  f.id === newItem.id ? { ...f, id: res.id! } : f
                 ),
               }
             : curr
@@ -281,14 +321,18 @@ export function MetabolicApp() {
     setState(next);
     persistIfLocal(next);
 
-    void insertWorkoutLogRemote(newItem).then((remoteId) => {
-      if (remoteId) {
+    void insertWorkoutLogRemote(newItem).then((res) => {
+      if (res.error) {
+        setSyncWarning(
+          `No se pudo guardar el entrenamiento en Supabase (${res.error}). Ejecutá la migración SQL 20261204_body_composition.sql en Supabase.`
+        );
+      } else if (res.id) {
         setState((curr) =>
           curr
             ? {
                 ...curr,
                 workoutLogs: curr.workoutLogs.map((w) =>
-                  w.id === newItem.id ? { ...w, id: remoteId } : w
+                  w.id === newItem.id ? { ...w, id: res.id! } : w
                 ),
               }
             : curr
@@ -318,14 +362,18 @@ export function MetabolicApp() {
     setState(next);
     persistIfLocal(next);
 
-    void insertWeeklyScheduleRemote(newItem).then((remoteId) => {
-      if (remoteId) {
+    void insertWeeklyScheduleRemote(newItem).then((res) => {
+      if (res.error) {
+        setSyncWarning(
+          `No se pudo guardar en el plan semanal de Supabase (${res.error}). Ejecutá la migración SQL 20261204_body_composition.sql en Supabase.`
+        );
+      } else if (res.id) {
         setState((curr) =>
           curr
             ? {
                 ...curr,
                 weeklySchedules: curr.weeklySchedules.map((s) =>
-                  s.id === newItem.id ? { ...s, id: remoteId } : s
+                  s.id === newItem.id ? { ...s, id: res.id! } : s
                 ),
               }
             : curr
@@ -343,6 +391,208 @@ export function MetabolicApp() {
     setState(next);
     persistIfLocal(next);
     void deleteWeeklyScheduleRemote(id);
+  };
+
+  const handleAddBodyComposition = (
+    entry: Omit<BodyCompositionLog, 'id'>,
+    syncToProfile: boolean
+  ) => {
+    if (!state) return;
+    const newItem: BodyCompositionLog = {
+      ...entry,
+      id: generateLocalId('bc'),
+    };
+
+    const updatedProfile: UserProfile = syncToProfile
+      ? {
+          ...state.profile,
+          weightKg: entry.weightKg,
+          bodyFatPct:
+            entry.fatMassPct !== null
+              ? entry.fatMassPct
+              : state.profile.bodyFatPct,
+        }
+      : state.profile;
+
+    const next: MetabolicAppState = {
+      ...state,
+      profile: updatedProfile,
+      bodyCompositionLogs: [...state.bodyCompositionLogs, newItem],
+    };
+    setState(next);
+    setQuickWeightInput(String(updatedProfile.weightKg));
+    persistIfLocal(next);
+
+    if (syncToProfile) {
+      void upsertProfileRemote(updatedProfile);
+    }
+
+    void insertBodyCompositionLogRemote(newItem).then((res) => {
+      if (res.error) {
+        setSyncWarning(
+          `El registro corporal se mostró en pantalla pero faltó la tabla body_composition_logs en Supabase. Ejecutá supabase/migrations/20261204_body_composition.sql en Supabase SQL Editor.`
+        );
+      } else if (res.id) {
+        setState((curr) =>
+          curr
+            ? {
+                ...curr,
+                bodyCompositionLogs: curr.bodyCompositionLogs.map((b) =>
+                  b.id === newItem.id ? { ...b, id: res.id! } : b
+                ),
+              }
+            : curr
+        );
+      }
+    });
+  };
+
+  const handleDeleteBodyComposition = (id: string) => {
+    if (!state) return;
+    const next: MetabolicAppState = {
+      ...state,
+      bodyCompositionLogs: state.bodyCompositionLogs.filter((b) => b.id !== id),
+    };
+    setState(next);
+    persistIfLocal(next);
+    void deleteBodyCompositionLogRemote(id);
+  };
+
+  const handleUpdateReminderDays = (days: number) => {
+    if (!state) return;
+    const updatedProfile: UserProfile = {
+      ...state.profile,
+      weightReminderDays: days,
+    };
+    const next: MetabolicAppState = { ...state, profile: updatedProfile };
+    setState(next);
+    persistIfLocal(next);
+    void upsertProfileRemote(updatedProfile);
+  };
+
+  const handleQuickWeighInSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const w = Number(quickWeightInput);
+    if (!Number.isFinite(w) || w < 25 || w > 350) return;
+    handleAddBodyComposition(
+      {
+        measuredAt: toISODate(new Date()),
+        studyType: 'bascula',
+        weightKg: Number(w.toFixed(1)),
+        fatMassPct: null,
+        muscleMassPct: null,
+        boneMassPct: null,
+        residualMassPct: null,
+        skinMassPct: null,
+        notes: 'Actualización rápida de peso desde alerta del Dashboard',
+      },
+      true
+    );
+  };
+
+  const handleCompleteOnboarding = (payload: OnboardingCompletionPayload) => {
+    if (!state) return;
+
+    const newFoodItems: FoodLogItem[] = payload.foodLogs.map((f) => ({
+      ...f,
+      id: generateLocalId('food'),
+    }));
+    const newSchedules: WeeklyScheduleItem[] = payload.weeklySchedules.map(
+      (s) => ({
+        ...s,
+        id: generateLocalId('sched'),
+      })
+    );
+    const newBodyStudy: BodyCompositionLog = {
+      ...payload.initialBodyStudy,
+      id: generateLocalId('bc'),
+    };
+
+    const next: MetabolicAppState = {
+      ...state,
+      profile: payload.profile,
+      foodLogs: [...state.foodLogs, ...newFoodItems],
+      weeklySchedules: [...state.weeklySchedules, ...newSchedules],
+      bodyCompositionLogs: [...state.bodyCompositionLogs, newBodyStudy],
+    };
+
+    setState(next);
+    setQuickWeightInput(String(payload.profile.weightKg));
+    setShowOnboarding(false);
+    setActiveTab('dashboard');
+    persistIfLocal(next);
+
+    void upsertProfileRemote(payload.profile);
+    void insertBodyCompositionLogRemote(newBodyStudy).then((res) => {
+      if (res.error) {
+        setSyncWarning(
+          'Falta ejecutar la migración SQL (20261204_body_composition.sql) en Supabase para guardar estudios corporales, elíptica y fuerza detallada.'
+        );
+      }
+    });
+    void insertFoodLogsBatchRemote(newFoodItems).then((res) => {
+      if (res.error) setSyncWarning(`Error guardando comidas: ${res.error}`);
+    });
+    void insertWeeklySchedulesBatchRemote(newSchedules).then((res) => {
+      if (res.error) {
+        setSyncWarning(
+          `Error guardando plan deportivo (${res.error}). Ejecutá la migración SQL en Supabase.`
+        );
+      }
+    });
+  };
+
+  const handleImportLocalBackup = async () => {
+    if (!state || !recoverableLocal) return;
+    const mergedProfile: UserProfile = {
+      ...state.profile,
+      ...recoverableLocal.profile,
+      id: state.profile.id,
+      onboardingCompleted: true,
+    };
+    const next: MetabolicAppState = {
+      ...state,
+      profile: mergedProfile,
+      foodLogs: [...state.foodLogs, ...recoverableLocal.foodLogs],
+      favoriteFoods: [...state.favoriteFoods, ...recoverableLocal.favoriteFoods],
+      weeklySchedules: [
+        ...state.weeklySchedules,
+        ...recoverableLocal.weeklySchedules,
+      ],
+      workoutLogs: [...state.workoutLogs, ...recoverableLocal.workoutLogs],
+      bodyCompositionLogs: [
+        ...state.bodyCompositionLogs,
+        ...recoverableLocal.bodyCompositionLogs,
+      ],
+    };
+
+    setState(next);
+    setRecoverableLocal(null);
+    setShowOnboarding(false);
+
+    await upsertProfileRemote(mergedProfile);
+    await insertFoodLogsBatchRemote(recoverableLocal.foodLogs);
+    await insertWeeklySchedulesBatchRemote(recoverableLocal.weeklySchedules);
+    for (const w of recoverableLocal.workoutLogs) {
+      await insertWorkoutLogRemote(w);
+    }
+    for (const b of recoverableLocal.bodyCompositionLogs) {
+      await insertBodyCompositionLogRemote(b);
+    }
+    clearRecoverableLocalState();
+  };
+
+  const handleSkipOnboarding = () => {
+    if (!state) return;
+    const updatedProfile: UserProfile = {
+      ...state.profile,
+      onboardingCompleted: true,
+    };
+    const next: MetabolicAppState = { ...state, profile: updatedProfile };
+    setState(next);
+    setShowOnboarding(false);
+    persistIfLocal(next);
+    void upsertProfileRemote(updatedProfile);
   };
 
   const handleSignOut = async () => {
@@ -364,8 +614,65 @@ export function MetabolicApp() {
     );
   }
 
+  if (showOnboarding) {
+    return (
+      <OnboardingWizard
+        initialProfile={state.profile}
+        onSkip={handleSkipOnboarding}
+        onComplete={handleCompleteOnboarding}
+      />
+    );
+  }
+
   const tmb = calculateTMB(state.profile);
   const bmi = calculateBMI(state.profile.weightKg, state.profile.heightCm);
+  const weightReminder = calculateWeightReminderStatus({
+    logs: state.bodyCompositionLogs,
+    reminderIntervalDays: state.profile.weightReminderDays,
+  });
+
+  const weeklyIntakeKcal = weekSummaries.reduce(
+    (sum, d) => sum + d.intakeKcal,
+    0
+  );
+  const weeklyTdeeKcal = weekSummaries.reduce(
+    (sum, d) => sum + d.tdee.total,
+    0
+  );
+  const weeklyExerciseKcal = weekSummaries.reduce(
+    (sum, d) => sum + d.tdee.exercise,
+    0
+  );
+  const avgDailyProteinG =
+    weekSummaries.reduce((sum, d) => sum + d.proteinG, 0) / 7;
+
+  const resistanceSports = new Set([
+    'strength',
+    'rowing_erg',
+    'rowing_water',
+    'hiit',
+    'swimming',
+  ]);
+  const weekDateSet = new Set(weekDates);
+  const loggedResistanceCount = state.workoutLogs.filter(
+    (w) => weekDateSet.has(w.logDate) && resistanceSports.has(w.sportType)
+  ).length;
+  const scheduledResistanceCount = state.weeklySchedules.filter(
+    (s) => s.isActive && resistanceSports.has(s.sportType)
+  ).length;
+
+  const autoBodyStudy = estimateAutomaticBodyComposition({
+    profile: state.profile,
+    weeklyIntakeKcal,
+    weeklyTdeeKcal,
+    avgDailyProteinG,
+    weeklyExerciseKcal,
+    resistanceSessionsPerWeek: Math.max(
+      loggedResistanceCount,
+      scheduledResistanceCount
+    ),
+  });
+
   const { impact } = selectedSummary;
   const intakeProgressPct = Math.min(
     100,
@@ -419,6 +726,17 @@ export function MetabolicApp() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs"
+              onClick={() => setShowOnboarding(true)}
+            >
+              <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+              Guía inicial
+            </Button>
+
             {/* Selector de fecha */}
             <div className="flex items-center gap-1.5 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs">
               <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
@@ -471,6 +789,55 @@ export function MetabolicApp() {
       </header>
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 pt-6 sm:px-6">
+        {/* Banner de recuperación de datos guardados previamente en Modo Local */}
+        {recoverableLocal && state.storageMode === 'supabase' && (
+          <div className="flex flex-col gap-3 rounded-xl border border-sky-300 bg-sky-50 p-4 text-sky-950 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-xs">
+              <div className="font-bold">
+                Encontramos datos guardados en el Modo Local de este navegador
+              </div>
+              <p className="mt-0.5">
+                Hay {recoverableLocal.foodLogs.length} comidas,{' '}
+                {recoverableLocal.workoutLogs.length} entrenamientos y{' '}
+                {recoverableLocal.weeklySchedules.length} actividades semanales
+                en caché local. ¿Querés recuperarlos e importarlos a tu cuenta de
+                Supabase?
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button size="sm" onClick={handleImportLocalBackup}>
+                Recuperar e importar
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="bg-white/80"
+                onClick={() => {
+                  clearRecoverableLocalState();
+                  setRecoverableLocal(null);
+                }}
+              >
+                Descartar
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Aviso si alguna operación de guardado en Supabase falló (ej. migración pendiente) */}
+        {syncWarning && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 p-3.5 text-xs text-rose-900">
+            <span>{syncWarning}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs"
+              onClick={() => setSyncWarning(null)}
+            >
+              Cerrar
+            </Button>
+          </div>
+        )}
+
         {/* Alerta Visual de Estado Metabólico (Déficit / Mantenimiento / Superávit) */}
         <div
           className={`flex flex-col gap-3 rounded-xl border p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between ${statusStyles.wrapper}`}
@@ -514,9 +881,61 @@ export function MetabolicApp() {
           </div>
         </div>
 
+        {/* Aviso inteligente para actualizar el peso corporal */}
+        {weightReminder.isDue && (
+          <div
+            className={`flex flex-col gap-3 rounded-xl border p-3.5 shadow-sm lg:flex-row lg:items-center lg:justify-between ${
+              weightReminder.severity === 'overdue'
+                ? 'border-rose-300 bg-rose-50/90 text-rose-950'
+                : 'border-amber-300 bg-amber-50/90 text-amber-950'
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              <div className="mt-0.5 rounded-lg bg-white/80 p-1.5 shadow-sm">
+                <BellRing className="h-4 w-4 text-amber-600" />
+              </div>
+              <div className="text-xs">
+                <div className="font-bold">Recordatorio de actualización de peso</div>
+                <p className="mt-0.5 opacity-90">{weightReminder.message}</p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleQuickWeighInSubmit}
+              className="flex flex-wrap items-center gap-2 shrink-0"
+            >
+              <div className="flex items-center gap-1.5">
+                <Input
+                  type="number"
+                  step="0.1"
+                  min={25}
+                  max={350}
+                  value={quickWeightInput}
+                  onChange={(e) => setQuickWeightInput(e.target.value)}
+                  className="h-8 w-24 bg-white text-xs"
+                  aria-label="Peso actual en kg"
+                />
+                <span className="text-xs font-medium">kg</span>
+              </div>
+              <Button type="submit" size="sm" className="h-8 text-xs">
+                Guardar peso
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 bg-white/80 text-xs"
+                onClick={() => setActiveTab('body')}
+              >
+                Cargar estudio completo
+              </Button>
+            </form>
+          </div>
+        )}
+
         {/* Navegación principal por pestañas */}
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList className="grid w-full grid-cols-2 h-auto gap-1 sm:grid-cols-4">
+          <TabsList className="grid w-full grid-cols-2 h-auto gap-1 sm:grid-cols-5">
             <TabsTrigger value="dashboard" className="gap-1.5 py-2">
               <LayoutDashboard className="h-4 w-4" />
               Dashboard
@@ -528,6 +947,10 @@ export function MetabolicApp() {
             <TabsTrigger value="workouts" className="gap-1.5 py-2">
               <Activity className="h-4 w-4" />
               Deporte y Semanal
+            </TabsTrigger>
+            <TabsTrigger value="body" className="gap-1.5 py-2">
+              <Scale className="h-4 w-4" />
+              Cuerpo y Estudios
             </TabsTrigger>
             <TabsTrigger value="profile" className="gap-1.5 py-2">
               <User className="h-4 w-4" />
@@ -631,6 +1054,14 @@ export function MetabolicApp() {
               selectedSummary={selectedSummary}
             />
 
+            {/* Seguimiento de Peso y Composición Corporal (Huesos, Grasa, Músculo, Órganos) */}
+            <BodyCompositionDashboardCard
+              logs={state.bodyCompositionLogs}
+              autoStudy={autoBodyStudy}
+              reminder={weightReminder}
+              onOpenBodyTab={() => setActiveTab('body')}
+            />
+
             {/* Tabla Calorías -> Gramos */}
             <CaloricWeightTable
               weekSummaries={weekSummaries}
@@ -667,7 +1098,22 @@ export function MetabolicApp() {
             />
           </TabsContent>
 
-          {/* TAB 4: PERFIL BIOMÉTRICO Y TMB */}
+          {/* TAB 4: SEGUIMIENTO CORPORAL Y ESTUDIOS (ANTROPOMETRÍA / BIOIMPEDANCIA / DEXA) */}
+          <TabsContent value="body">
+            <BodyCompositionTracker
+              currentWeightKg={state.profile.weightKg}
+              currentBodyFatPct={state.profile.bodyFatPct}
+              weightReminderDays={state.profile.weightReminderDays}
+              reminder={weightReminder}
+              autoStudy={autoBodyStudy}
+              logs={state.bodyCompositionLogs}
+              onAddLog={handleAddBodyComposition}
+              onDeleteLog={handleDeleteBodyComposition}
+              onUpdateReminderDays={handleUpdateReminderDays}
+            />
+          </TabsContent>
+
+          {/* TAB 5: PERFIL BIOMÉTRICO Y TMB */}
           <TabsContent value="profile">
             <ProfileForm
               profile={state.profile}
