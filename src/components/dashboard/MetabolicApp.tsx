@@ -52,7 +52,11 @@ import {
   type LocalBackupSnapshot,
   type MetabolicAppState,
 } from '@/lib/repository';
-import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
+import {
+  createClient,
+  getAppEnvironment,
+  isSupabaseConfigured,
+} from '@/lib/supabase/client';
 import {
   DAY_LABELS,
   formatNumberES,
@@ -718,6 +722,15 @@ export function MetabolicApp() {
                 <Badge variant="outline" className="text-[10px]">
                   PWA Metabólica
                 </Badge>
+                {getAppEnvironment() === 'development' && (
+                  <Badge
+                    variant="warning"
+                    className="text-[10px]"
+                    title="Ambiente de desarrollo local: aislado de los datos de producción"
+                  >
+                    DEV · Aislado
+                  </Badge>
+                )}
               </div>
               <p className="text-[11px] text-muted-foreground">
                 Precisión nutricional, potencia deportiva y balance en gramos

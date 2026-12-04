@@ -21,6 +21,10 @@ O con Docker (hot-reload incluido):
 docker compose up --build
 ```
 
+## Separación de Ambientes (Desarrollo vs. Producción)
+- **Desarrollo local (`.env.local`):** usa `NEXT_PUBLIC_APP_ENV=development` y mantiene vacías las credenciales de producción para trabajar 100% aislado en local (o conectarse a un proyecto separado `acorpo-dev` en Supabase). Nada de lo que pruebes en `localhost:3000` afecta a producción.
+- **Producción (Vercel):** las credenciales `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` del proyecto productivo se cargan **exclusivamente** en Vercel (*Environment Variables → Production*).
+
 ## Base de datos (Supabase)
 1. Creá un proyecto en [Supabase](https://supabase.com).
 2. Abrí **SQL Editor** y ejecutá el contenido completo de [`supabase/schema.sql`](./supabase/schema.sql).
