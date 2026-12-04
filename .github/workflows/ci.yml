@@ -1,0 +1,40 @@
+name: CI — Lint, Typecheck, Tests & Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Verificar calidad y compilación Next.js
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Type-checking (TypeScript)
+        run: npm run typecheck
+
+      - name: Linting (ESLint / Next.js)
+        run: npm run lint
+
+      - name: Tests unitarios del motor metabólico
+        run: npm test
+
+      - name: Compilación de producción (Vercel compatible)
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
